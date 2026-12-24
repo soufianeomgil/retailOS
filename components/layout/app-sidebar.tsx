@@ -5,8 +5,19 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { navigation } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
+import { Suspense } from "react";
 
 export function AppSidebar() {
+   return (
+    <Suspense
+      fallback={
+        <aside className="hidden h-screen w-64 shrink-0 border-r bg-background md:flex" />
+      }
+    >
+      <AppSidebarContent />
+    </Suspense>
+  );
+  function AppSidebarContent() {
   const pathname = usePathname();
 
   return (
@@ -67,4 +78,8 @@ export function AppSidebar() {
       </div>
     </aside>
   );
+}
+
+
+  
 }

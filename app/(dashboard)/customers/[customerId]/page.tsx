@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -79,6 +79,21 @@ function normalizePhone(phone: string) {
 }
 
 export default function CustomerProfilePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-4">
+          <div className="h-8 w-48 animate-pulse rounded bg-muted" />
+          <div className="h-40 animate-pulse rounded bg-muted" />
+        </div>
+      }
+    >
+      <CustomerProfileContent />
+    </Suspense>
+  );
+}
+
+function CustomerProfileContent() {
   const params = useParams<{ customerId: string }>();
   const customerId = params.customerId;
 
