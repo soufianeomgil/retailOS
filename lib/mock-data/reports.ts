@@ -26,8 +26,9 @@ export type ExpenseBreakdown = {
   amountCents: number;
 };
 
-function getDateRange(period: ReportPeriod) {
-  const end = new Date();
+function getDateRange(period: ReportPeriod, referenceDate: Date) {
+  // Clone the supplied date to avoid mutating the original.
+  const end = new Date(referenceDate.getTime());
   end.setHours(23, 59, 59, 999);
 
   const start = new Date(end);
@@ -55,8 +56,11 @@ function isWithinRange(date: string, start: Date | null, end: Date) {
   return (!start || value >= start) && value <= end;
 }
 
-export function getReportsData(period: ReportPeriod = "30D") {
-  const { start, end } = getDateRange(period);
+export function getReportsData(
+  referenceDate: Date,
+  period: ReportPeriod = "30D"
+) {
+  const { start, end } = getDateRange(period, referenceDate);
 
   const sales = initialSales.filter((sale) =>
     isWithinRange(sale.date, start, end)
@@ -158,8 +162,7 @@ export function getReportsData(period: ReportPeriod = "30D") {
 
   // Inventory valuation uses variant-level inventory records.
   const inventoryValueCents = initialInventory.reduce(
-    (total, item) =>
-      total + item.quantity * item.costPriceCents,
+    (total, item) => total + item.quantity * item.costPriceCents,
     0
   );
 
