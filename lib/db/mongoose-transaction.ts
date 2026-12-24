@@ -11,6 +11,7 @@ type TransactionCallback<T> = (
 export async function runInTransaction<T>(
   callback: TransactionCallback<T>,
 ): Promise<T> {
+  
   await connectToDatabase();
 
   const session = await mongoose.startSession();
