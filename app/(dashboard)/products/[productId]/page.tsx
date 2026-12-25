@@ -8,15 +8,10 @@ import {
 
 import ProductDetailsClient from "@/components/layout/product-details-client";
 
-type ProductDetailsPageProps = {
-  params: Promise<{
-    productId: string;
-  }>;
-};
 
-export default async function ProductDetailsPage({
-  params,
-}: ProductDetailsPageProps) {
+
+
+export default async function ProductDetailsPage( { params }: { params:  Promise<{productId: string}>  }) {
   const { productId } = await params;
 
   const product = initialProducts.find(
