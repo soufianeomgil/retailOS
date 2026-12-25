@@ -51,11 +51,11 @@ const connectToDatabase = async (): Promise<void> => {
             return;
         }
 
-        if (!process.env.MONGODB_URL) {
+        if (!process.env.MONGODB_URI) {
             throw new Error("❌ MONGODB_URL is not defined in environment variables.");
         }
 
-        const db = await mongoose.connect(process.env.MONGODB_URL, {
+        const db = await mongoose.connect(process.env.MONGODB_URI, {
         } as mongoose.ConnectOptions);
 
         isConnected = db.connection.readyState === 1; // Set state if connected
