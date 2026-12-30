@@ -1,16 +1,21 @@
 
 import "server-only";
+
 import mongoose, { Schema, type InferSchemaType } from "mongoose";
-// check the jsm project TO UPDATE THIS FILE
+
 const userSchema = new Schema(
   {
-    // Clerk identity. Linked explicitly to an existing MongoDB user.
+    // Clerk identity: linked explicitly to a MongoDB user.
     clerkUserId: {
       type: String,
       trim: true,
       default: undefined,
     },
-    picture: {type: String},
+
+    picture: {
+      type: String,
+    },
+
     name: {
       type: String,
       required: true,
@@ -32,45 +37,47 @@ const userSchema = new Schema(
       required: false,
     },
 
-    // Retained temporarily for compatibility with existing accounts.
-    // Clerk will handle authentication.
+    // Clerk handles authentication.
     passwordHash: {
       type: String,
       select: false,
-   memberships: {
-  type: [
-    {
-      storeId: {
-        type: Schema.Types.ObjectId,
-        ref: "Store",
-        required: true,
-      },
-      role: {
-        type: String,
-        enum: ["ADMIN", "MANAGER", "STAFF"],
-        required: true,
-      },
     },
-  ],
-  default: [],
-}, },
 
-    // MongoDB remains the authority for store access and roles.
-   
+    // MongoDB controls store access and roles.
+    memberships: {
+      type: [
+        {
+          storeId: {
+            type: Schema.Types.ObjectId,
+            ref: "Store",
+            required: true,
+          },
+          role: {
+            type: String,
+            enum: ["ADMIN", "MANAGER", "STAFF"],
+            required: true,
+          },
+        },
+      ],
+      default: [],
+    },
 
     isActive: {
       type: Boolean,
       default: true,
     },
-     joinedAt: {type: Date, default : Date.now}
+
+    joinedAt: {
+      type: Date,
+      default: Date.now,
+    },
   },
   {
     timestamps: true,
-  },
+  }
 );
 
-// A Clerk identity can belong to only one MongoDB user.
-// Multiple unlinked users can still have no clerkUserId.
+// One Clerk identity per MongoDB user.
 userSchema.index(
   { clerkUserId: 1 },
   {
@@ -78,7 +85,7 @@ userSchema.index(
     partialFilterExpression: {
       clerkUserId: { $type: "string" },
     },
-  },
+  }
 );
 
 export type UserDocument = InferSchemaType<typeof userSchema>;
