@@ -190,7 +190,7 @@ import { NextResponse } from "next/server";
 import connectToDatabase from "@/lib/db/mongoose";
 import { UserModel } from "@/lib/db/models/users/user.model";
 
-export const runtime = "nodejs";
+
 
 function jsonError(message: string, status: number) {
   return NextResponse.json(
