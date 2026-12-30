@@ -181,207 +181,272 @@
 //   return NextResponse.json({message: 'OK',  status: 200 })
 // }
 
+import "server-only";
 
 import { Webhook } from "svix";
-import { headers } from "next/headers";
 import type { WebhookEvent } from "@clerk/nextjs/server";
 import { NextResponse } from "next/server";
 
-import { UserModel } from "@/lib/db/models/users/user.model";
 import connectToDatabase from "@/lib/db/mongoose";
+import { UserModel } from "@/lib/db/models/users/user.model";
 
-export async function POST(req: Request) {
-  // 1. Read the webhook signing secret.
-  const webhookSecret = process.env.NEXT_CLERK_WEBHOOK_SECRET;
+export const runtime = "nodejs";
 
-  if (!webhookSecret) {
-    console.error("Missing NEXT_CLERK_WEBHOOK_SECRET");
-    return NextResponse.json(
-      { success: false, message: "Webhook configuration error" },
-      { status: 500 }
-    );
-  }
-
-  // 2. Read Svix headers.
-  const headerPayload = await headers();
-
-  const svixId = headerPayload.get("svix-id");
-  const svixTimestamp = headerPayload.get("svix-timestamp");
-  const svixSignature = headerPayload.get("svix-signature");
-
-  if (!svixId || !svixTimestamp || !svixSignature) {
-    return NextResponse.json(
-      { success: false, message: "Missing Svix headers" },
-      { status: 400 }
-    );
-  }
-
-  // 3. Read the ORIGINAL raw body.
-  const rawBody = await req.text();
-
-  // 4. Verify the webhook signature.
-  let evt: WebhookEvent;
-
-  try {
-    const wh = new Webhook(webhookSecret);
-
-    const verifiedEvent = wh.verify(rawBody, {
-      "svix-id": svixId,
-      "svix-timestamp": svixTimestamp,
-      "svix-signature": svixSignature,
-    });
-
-    // Runtime validation: don't assume verification returned an event.
-    if (
-      !verifiedEvent ||
-      typeof verifiedEvent !== "object" ||
-      !("type" in verifiedEvent) ||
-      !("data" in verifiedEvent)
-    ) {
-      return NextResponse.json(
-        { success: false, message: "Invalid webhook payload" },
-        { status: 400 }
-      );
-    }
-
-    evt = verifiedEvent as WebhookEvent;
-  } catch (error) {
-    console.error("Webhook signature verification failed:", error);
-
-    return NextResponse.json(
-      { success: false, message: "Invalid webhook signature" },
-      { status: 400 }
-    );
-  }
-
-  // 5. Connect to MongoDB.
-  await connectToDatabase();
-
-  // 6. Process the event.
-  switch (evt.type) {
-    case "user.created": {
-      const {
-        id,
-        username,
-        email_addresses,
-        primary_email_address_id,
-        first_name,
-        last_name,
-      } = evt.data;
-
-      const primaryEmail = email_addresses.find(
-        (email) => email.id === primary_email_address_id
-      );
-
-      if (
-        !primaryEmail ||
-        primaryEmail.verification?.status !== "verified"
-      ) {
-        console.warn("User skipped: no verified primary email:", id);
-
-        return NextResponse.json({
-          success: true,
-          message: "User skipped: no verified primary email",
-        });
-      }
-
-      const email = primaryEmail.email_address.toLowerCase().trim();
-
-      const fullName = [first_name, last_name]
-        .filter(Boolean)
-        .join(" ")
-        .trim();
-
-      const name =
-        fullName.length >= 2
-          ? fullName
-          : username?.trim() || "Pending User";
-
-      // Idempotency: don't create the same Clerk user twice.
-      const existingClerkUser = await UserModel.findOne({
-        clerkUserId: id,
-      }).lean();
-
-      if (existingClerkUser) {
-        return NextResponse.json({
-          success: true,
-          message: "User already provisioned",
-        });
-      }
-
-      // Never automatically link accounts by matching email.
-      const existingEmailUser = await UserModel.findOne({
-        email,
-      }).lean();
-
-      if (existingEmailUser) {
-        console.warn(
-          "Existing RetailOS account requires manual linking:",
-          email
-        );
-
-        return NextResponse.json({
-          success: true,
-          message: "Existing account requires manual linking",
-        });
-      }
-
-      // Create a pending user. No store access or role is granted.
-      await UserModel.create({
-        clerkUserId: id,
-        name,
-        email,
-        isActive: false,
-        memberships: [],
-      });
-
-      console.info("Pending RetailOS user created:", id);
-
-      return NextResponse.json({
-        success: true,
-        message: "Pending user created successfully",
-      });
-    }
-
-    case "user.updated": {
-      const { id } = evt.data;
-
-      // Profile synchronization can be implemented here.
-      // Never activate the user or grant memberships from this event.
-      console.info("Clerk user updated:", id);
-
-      return NextResponse.json({
-        success: true,
-        message: "User update received",
-      });
-    }
-
-    case "user.deleted": {
-      const { id } = evt.data;
-
-      // Soft-deactivate the MongoDB user.
-      await UserModel.updateOne(
-        { clerkUserId: id },
-        { $set: { isActive: false } }
-      );
-
-      console.info("RetailOS user deactivated:", id);
-
-      return NextResponse.json({
-        success: true,
-        message: "User deactivated successfully",
-      });
-    }
-
-    default: {
-      console.info("Unhandled Clerk webhook event:", evt.type);
-
-      return NextResponse.json({
-        success: true,
-        message: "Event received but not handled",
-      });
-    }
-  }
+function jsonError(message: string, status: number) {
+  return NextResponse.json(
+    { success: false, message },
+    { status }
+  );
 }
 
+export async function POST(req: Request) {
+  try {
+    // 1. Get the webhook signing secret.
+    // The second name keeps compatibility with your existing .env.local.
+    const webhookSecret =
+      process.env.CLERK_WEBHOOK_SIGNING_SECRET ??
+      process.env.NEXT_CLERK_WEBHOOK_SECRET;
 
+    if (!webhookSecret) {
+      console.error("Clerk webhook signing secret is missing.");
+      return jsonError("Webhook configuration error", 500);
+    }
+
+    // 2. Read Svix headers directly from the request.
+    const svixId = req.headers.get("svix-id");
+    const svixTimestamp = req.headers.get("svix-timestamp");
+    const svixSignature = req.headers.get("svix-signature");
+
+    if (!svixId || !svixTimestamp || !svixSignature) {
+      return jsonError("Missing Svix headers", 400);
+    }
+
+    // 3. Read the untouched request body.
+    const rawBody = await req.text();
+
+    // 4. Verify the signature.
+    let evt: WebhookEvent;
+
+    try {
+      const webhook = new Webhook(webhookSecret);
+
+      const verifiedEvent = webhook.verify(rawBody, {
+        "svix-id": svixId,
+        "svix-timestamp": svixTimestamp,
+        "svix-signature": svixSignature,
+      });
+
+      if (
+        !verifiedEvent ||
+        typeof verifiedEvent !== "object" ||
+        !("type" in verifiedEvent) ||
+        !("data" in verifiedEvent)
+      ) {
+        return jsonError("Invalid webhook payload", 400);
+      }
+
+      evt = verifiedEvent as WebhookEvent;
+    } catch (error) {
+      console.error(
+        "Clerk webhook signature verification failed:",
+        error instanceof Error ? error.message : "Unknown error"
+      );
+
+      return jsonError("Invalid webhook signature", 400);
+    }
+
+    // 5. Connect only after the signature has been verified.
+    await connectToDatabase();
+
+    // 6. Handle the event.
+    switch (evt.type) {
+      case "user.created": {
+        const {
+          id,
+          username,
+          email_addresses,
+          primary_email_address_id,
+          first_name,
+          last_name,
+        } = evt.data;
+
+        const primaryEmail = email_addresses.find(
+          (item) => item.id === primary_email_address_id
+        );
+
+        if (
+          !primaryEmail ||
+          primaryEmail.verification?.status !== "verified"
+        ) {
+          console.warn("Clerk user has no verified primary email.");
+          return NextResponse.json({
+            success: true,
+            message: "User skipped: no verified primary email",
+          });
+        }
+
+        const email = primaryEmail.email_address
+          .trim()
+          .toLowerCase();
+
+        const fullName = [first_name, last_name]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+
+        const name =
+          fullName.length >= 2
+            ? fullName
+            : username?.trim() || "Pending User";
+
+        // Do not automatically link an existing RetailOS account by email.
+        const existingEmailUser = await UserModel.findOne({
+          email,
+        }).select("_id clerkUserId");
+
+        if (
+          existingEmailUser &&
+          existingEmailUser.clerkUserId !== id
+        ) {
+          console.warn(
+            "Existing RetailOS account requires manual Clerk linking."
+          );
+
+          return NextResponse.json({
+            success: true,
+            message: "Existing account requires manual linking",
+          });
+        }
+
+        // Atomic upsert: avoids the find-then-create race.
+        try {
+          await UserModel.updateOne(
+            { clerkUserId: id },
+            {
+              $setOnInsert: {
+                clerkUserId: id,
+                name,
+                email,
+                isActive: false,
+                memberships: [],
+              },
+            },
+            { upsert: true }
+          );
+        } catch (error) {
+          // A concurrent delivery may have created the same user.
+          if (
+            error &&
+            typeof error === "object" &&
+            "code" in error &&
+            error.code === 11000
+          ) {
+            const existingClerkUser = await UserModel.findOne({
+              clerkUserId: id,
+            }).select("_id");
+
+            if (existingClerkUser) {
+              return NextResponse.json({
+                success: true,
+                message: "User already provisioned",
+              });
+            }
+
+            console.warn(
+              "Duplicate email prevented automatic account creation."
+            );
+
+            return NextResponse.json({
+              success: true,
+              message: "Existing account requires manual linking",
+            });
+          }
+
+          throw error;
+        }
+
+        console.info("Clerk user provisioned as pending:", id);
+
+        return NextResponse.json({
+          success: true,
+          message: "User provisioned successfully",
+        });
+      }
+
+      case "user.updated": {
+        const {
+          id,
+          first_name,
+          last_name,
+          username,
+          image_url,
+        } = evt.data;
+
+        const fullName = [first_name, last_name]
+          .filter(Boolean)
+          .join(" ")
+          .trim();
+
+        const name =
+          fullName.length >= 2
+            ? fullName
+            : username?.trim();
+
+        const updates: {
+          name?: string;
+          picture?: string;
+        } = {};
+
+        if (name) updates.name = name;
+        if (image_url) updates.picture = image_url;
+
+        if (Object.keys(updates).length > 0) {
+          await UserModel.updateOne(
+            { clerkUserId: id },
+            { $set: updates }
+          );
+        }
+
+        console.info("Clerk user profile update processed:", id);
+
+        return NextResponse.json({
+          success: true,
+          message: "User update processed",
+        });
+      }
+
+      case "user.deleted": {
+        const { id } = evt.data;
+
+        await UserModel.updateOne(
+          { clerkUserId: id },
+          { $set: { isActive: false } }
+        );
+
+        console.info("Clerk user deactivated:", id);
+
+        return NextResponse.json({
+          success: true,
+          message: "User deactivated successfully",
+        });
+      }
+
+      default: {
+        console.info("Clerk event received but not handled:", evt.type);
+
+        return NextResponse.json({
+          success: true,
+          message: "Event received",
+        });
+      }
+    }
+  } catch (error) {
+    console.error(
+      "Clerk webhook processing failed:",
+      error instanceof Error ? error.message : "Unknown error"
+    );
+
+    // A 500 response allows the webhook provider to retry.
+    return jsonError("Webhook processing failed", 500);
+  }
+}
